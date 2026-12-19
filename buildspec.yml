@@ -1,0 +1,62 @@
+version: 0.2
+
+# Requirements for the CodeBuild project:
+#   - Managed image: aws/codebuild/amazonlinux-x86_64-standard:5.0 (or ubuntu standard:7.0)
+#   - Privileged mode enabled (needed for docker build)
+#   - Service role allowed: ecr:GetAuthorizationToken, ECR push actions on the repo,
+#     eks:DescribeCluster, and mapped in the cluster (EKS access entry / aws-auth)
+#     with permission to apply Deployments and Services.
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: "us-east-1"
+    AWS_ACCOUNT_ID: "687848809140"
+    IMAGE_REPO_NAME: "brain-tasks-app"
+    EKS_CLUSTER_NAME: "brain-tasks-cluster"
+    KUBECTL_VERSION: "v1.34.1"
+
+phases:
+  install:
+    commands:
+      - echo "Installing kubectl $KUBECTL_VERSION"
+      - curl -sSLo /tmp/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+      - install -o root -g root -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+      - kubectl version --client
+
+  pre_build:
+    commands:
+      - REPOSITORY_URI="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com/${IMAGE_REPO_NAME}"
+      - IMAGE_TAG="$(echo "${CODEBUILD_RESOLVED_SOURCE_VERSION}" | cut -c 1-7)"
+      - IMAGE_TAG="${IMAGE_TAG:-manual-${CODEBUILD_BUILD_NUMBER}}"
+      - echo "Logging in to Amazon ECR"
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com"
+
+  build:
+    commands:
+      - echo "Building image ${REPOSITORY_URI}:${IMAGE_TAG}"
+      - docker build -t "${REPOSITORY_URI}:${IMAGE_TAG}" -t "${REPOSITORY_URI}:latest" .
+
+  post_build:
+    commands:
+      - |
+        if [ "${CODEBUILD_BUILD_SUCCEEDING}" != "1" ]; then
+          echo "Build phase failed; skipping ECR push and EKS rollout."
+          exit 1
+        fi
+      - echo "Pushing images to ECR"
+      - docker push "${REPOSITORY_URI}:${IMAGE_TAG}"
+      - docker push "${REPOSITORY_URI}:latest"
+      - echo "Updating kubeconfig for ${EKS_CLUSTER_NAME}"
+      - aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_DEFAULT_REGION"
+      - echo "Pinning deployment to ${IMAGE_TAG}"
+      - sed -i "s|image:.*brain-tasks-app:.*|image: ${REPOSITORY_URI}:${IMAGE_TAG}|" deployment.yaml
+      - kubectl apply -f deployment.yaml
+      - kubectl apply -f service.yaml
+      - kubectl rollout status deployment/brain-tasks-deployment --timeout=180s
+      - printf '[{"name":"brain-tasks-container","imageUri":"%s"}]' "${REPOSITORY_URI}:${IMAGE_TAG}" > imagedefinitions.json
+
+artifacts:
+  files:
+    - imagedefinitions.json
+    - deployment.yaml
+    - service.yaml
