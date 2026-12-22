@@ -112,6 +112,10 @@ artifacts:
     - service.yaml
 ```
 
+### Build logs
+
+CodeBuild (project `Capstone-1`) writes to the CloudWatch log group `/aws/codebuild/Capstone-1`, with one log stream per build run.
+
 ### Manual deployment
 
 ```bash
@@ -201,6 +205,7 @@ spec:
 | Worker nodes | `kubectl get nodes` | 2 nodes `Ready` | [04](screenshots/04-eks-nodes-ready.png.png) |
 | Service | `kubectl get svc brain-tasks-service` | External hostname, port 80 | [05](screenshots/05-k8s-service-elb.png.png) |
 | CodeBuild | Console build history | 2 runs `Succeeded` | [06](screenshots/06-codebuild-history.png.png) |
+| CodeBuild logs | `aws logs describe-log-streams --log-group-name "/aws/codebuild/Capstone-1"` | A CloudWatch log stream for each of the 2 runs | [10a](screenshots/10a-cloudwatch-log-groups.png.png) |
 | Load balancer | AWS console | Configuration details | [07a](screenshots/07a-elb-details-part1.png.png), [07b](screenshots/07b-elb-details-part2.png.png) |
 | Live application | Browser, load balancer hostname | UI rendered | [08](screenshots/08-live-app-elb.png.png) |
 
